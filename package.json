@@ -1,0 +1,20 @@
+{
+  "name": "bnet-android",
+  "version": "1.0.0",
+  "description": "BNET Android — Compartilhar é inevitável. App Android com compartilhamento de tela.",
+  "main": "index.js",
+  "scripts": {
+    "sync": "npx cap sync android",
+    "open": "npx cap open android"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/core": "^6.2.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.4"
+  }
+}

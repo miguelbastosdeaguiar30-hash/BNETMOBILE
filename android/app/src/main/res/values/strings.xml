@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BNET</string>
+    <string name="title_activity_main">BNET</string>
+    <string name="package_name">com.miguelbastos.bnet</string>
+    <string name="custom_url_scheme">com.miguelbastos.bnet</string>
+</resources>

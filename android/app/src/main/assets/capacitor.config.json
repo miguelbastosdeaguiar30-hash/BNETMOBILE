@@ -1,0 +1,12 @@
+{
+	"appId": "com.miguelbastos.bnet",
+	"appName": "BNET",
+	"webDir": "www",
+	"server": {
+		"url": "https://miguelbastosdeaguiar30-hash.github.io/BNET/",
+		"cleartext": false
+	},
+	"android": {
+		"allowMixedContent": false
+	}
+}
