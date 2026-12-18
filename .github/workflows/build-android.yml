@@ -1,0 +1,55 @@
+name: Compilar BNET Android (APK)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Instalar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Instalar dependências e sincronizar o Capacitor
+        run: |
+          npm install
+          npx cap sync android
+
+      - name: Compilar o APK (debug, instalável direto)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Renomear o APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk BNET-android.apk
+
+      - name: Guardar o APK como artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BNET-android
+          path: BNET-android.apk
+
+      - name: Publicar o APK na Release "android-latest"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: BNET Android (mais recente)
+          files: BNET-android.apk
+          
