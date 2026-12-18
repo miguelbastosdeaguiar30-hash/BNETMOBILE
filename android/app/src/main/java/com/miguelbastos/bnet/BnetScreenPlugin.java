@@ -3,6 +3,8 @@ package com.miguelbastos.bnet;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import com.getcapacitor.JSObject;
@@ -87,6 +89,59 @@ public class BnetScreenPlugin extends Plugin {
             ret.put("height", ScreenCaptureService.captureHeight);
             call.resolve(ret);
         }, 600);
+    }
+
+    // Viva-voz: alterna a saida do audio da chamada entre alto-falante
+    // e ouvido/fone. on=true -> alto-falante; on=false -> ouvido;
+    // restore=true (saiu da chamada) -> volta o modo normal do aparelho.
+    @PluginMethod
+    public void setSpeakerphone(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Sem atividade");
+            return;
+        }
+        boolean on = Boolean.TRUE.equals(call.getBoolean("on", true));
+        boolean restore = Boolean.TRUE.equals(call.getBoolean("restore", false));
+        AudioManager audio = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+        JSObject ret = new JSObject();
+        if (audio == null) {
+            ret.put("ok", false);
+            call.resolve(ret);
+            return;
+        }
+        try {
+            if (restore) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    audio.clearCommunicationDevice();
+                }
+                audio.setSpeakerphoneOn(false);
+                audio.setMode(AudioManager.MODE_NORMAL);
+            } else {
+                audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    int wanted = on ? AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                                    : AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+                    boolean routed = false;
+                    for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
+                        if (device.getType() == wanted) {
+                            routed = audio.setCommunicationDevice(device);
+                            break;
+                        }
+                    }
+                    if (!routed) {
+                        audio.setSpeakerphoneOn(on);
+                    }
+                } else {
+                    audio.setSpeakerphoneOn(on);
+                }
+            }
+            ret.put("ok", true);
+            ret.put("speakerphone", audio.isSpeakerphoneOn());
+        } catch (Exception e) {
+            ret.put("ok", false);
+        }
+        call.resolve(ret);
     }
 
     @PluginMethod

@@ -11,6 +11,12 @@
   if (!Cap || !Cap.Plugins || !Cap.Plugins.BnetScreen) return;
   var Plugin = Cap.Plugins.BnetScreen;
   window.__bnetIsAndroidApp = true;
+  // Viva-voz nativo: a pagina chama Plugin.setSpeakerphone({on}) direto;
+  // isto aqui e so um atalho/registro de que a ponte suporta.
+  window.__bnetSetSpeakerphone = function (on, restore) {
+    if (typeof Plugin.setSpeakerphone !== "function") return Promise.resolve({ ok: false });
+    return Plugin.setSpeakerphone({ on: !!on, restore: !!restore });
+  };
 
   var canvas = null, ctx = null, img = null, stream = null, frameSub = null, stopSub = null;
 
