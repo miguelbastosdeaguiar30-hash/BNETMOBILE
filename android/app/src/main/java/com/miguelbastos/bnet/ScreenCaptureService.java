@@ -10,6 +10,10 @@ import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioPlaybackCaptureConfiguration;
+import android.media.AudioRecord;
 import android.media.Image;
 import android.media.ImageReader;
 import android.media.projection.MediaProjection;
@@ -33,9 +37,14 @@ public class ScreenCaptureService extends Service {
 
     public static final String EXTRA_RESULT_CODE = "resultCode";
     public static final String EXTRA_RESULT_DATA = "resultData";
+    public static final String EXTRA_WITH_AUDIO = "withAudio";
+    // Audio interno capturado: PCM 16 bits mono nesta taxa, mandado em
+    // pedacos base64 pro JS (que monta a trilha de audio da tela).
+    public static final int AUDIO_SAMPLE_RATE = 32000;
 
     public interface FrameListener {
         void onFrame(String jpegBase64, int width, int height);
+        void onAudio(String pcmBase64, int sampleRate);
         void onStopped();
     }
 
@@ -55,6 +64,31 @@ public class ScreenCaptureService extends Service {
     private Handler handler;
     private long lastFrameAt = 0;
 
+    // Audio do sistema (AudioPlaybackCapture, Android 10+): captura o som
+    // de midia/jogo de outros apps pra transmitir junto com a tela, se o
+    // Miguel ligar a opcao. Apps podem bloquear a captura do proprio som
+    // (ex.: alguns de musica/DRM) -- ai simplesmente vem silencio.
+    private static ScreenCaptureService instance;
+    private volatile boolean audioWanted = false;
+    private AudioRecord audioRecord;
+    private Thread audioThread;
+    private volatile boolean audioRunning = false;
+
+    // Liga/desliga o som da tela durante o compartilhamento.
+    public static boolean setAudioEnabled(boolean on) {
+        ScreenCaptureService svc = instance;
+        if (svc == null) return false;
+        svc.audioWanted = on;
+        if (on) svc.startAudioCapture();
+        else svc.stopAudioCapture();
+        return true;
+    }
+
+    public static boolean isAudioEnabled() {
+        ScreenCaptureService svc = instance;
+        return svc != null && svc.audioWanted && svc.audioRunning;
+    }
+
     @Override
     public IBinder onBind(Intent intent) {
         return null;
@@ -67,6 +101,8 @@ public class ScreenCaptureService extends Service {
             return START_NOT_STICKY;
         }
         startForegroundWithNotification();
+        instance = this;
+        audioWanted = intent.getBooleanExtra(EXTRA_WITH_AUDIO, false);
 
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
         Intent data = intent.getParcelableExtra(EXTRA_RESULT_DATA);
@@ -124,7 +160,79 @@ public class ScreenCaptureService extends Service {
                 imageReader.getSurface(), null, handler);
 
         running = true;
+        if (audioWanted) startAudioCapture();
         return START_NOT_STICKY;
+    }
+
+    private synchronized void startAudioCapture() {
+        if (audioRunning || projection == null) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return; // sem API
+        try {
+            AudioPlaybackCaptureConfiguration config =
+                    new AudioPlaybackCaptureConfiguration.Builder(projection)
+                            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                            .build();
+            int minBuffer = AudioRecord.getMinBufferSize(
+                    AUDIO_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT);
+            int bufferSize = Math.max(minBuffer, AUDIO_SAMPLE_RATE / 2);
+            audioRecord = new AudioRecord.Builder()
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(AUDIO_SAMPLE_RATE)
+                            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                            .build())
+                    .setBufferSizeInBytes(bufferSize)
+                    .setAudioPlaybackCaptureConfig(config)
+                    .build();
+            if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+                audioRecord.release();
+                audioRecord = null;
+                return;
+            }
+            audioRecord.startRecording();
+            audioRunning = true;
+            audioThread = new Thread(this::audioLoop, "bnet-screen-audio");
+            audioThread.start();
+        } catch (Exception e) {
+            // Sem permissao/sem suporte: tela segue sem som, sem crash.
+            audioRunning = false;
+            try { if (audioRecord != null) audioRecord.release(); } catch (Exception ignored) {}
+            audioRecord = null;
+        }
+    }
+
+    private void audioLoop() {
+        // ~64ms por pedaco: equilibrio entre atraso e trafego na ponte JS.
+        byte[] buffer = new byte[AUDIO_SAMPLE_RATE / 1000 * 64 * 2];
+        while (audioRunning && audioRecord != null) {
+            int read;
+            try {
+                read = audioRecord.read(buffer, 0, buffer.length);
+            } catch (Exception e) {
+                break;
+            }
+            if (read > 0 && listener != null) {
+                byte[] chunk = new byte[read];
+                System.arraycopy(buffer, 0, chunk, 0, read);
+                listener.onAudio(
+                        Base64.encodeToString(chunk, Base64.NO_WRAP),
+                        AUDIO_SAMPLE_RATE);
+            } else if (read < 0) {
+                break;
+            }
+        }
+    }
+
+    private synchronized void stopAudioCapture() {
+        audioRunning = false;
+        try { if (audioRecord != null) audioRecord.stop(); } catch (Exception ignored) {}
+        try { if (audioRecord != null) audioRecord.release(); } catch (Exception ignored) {}
+        audioRecord = null;
+        audioThread = null;
     }
 
     private void sendFrame(Image image) {
@@ -177,6 +285,8 @@ public class ScreenCaptureService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (instance == this) instance = null;
+        stopAudioCapture();
         try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Exception ignored) {}
         try { if (imageReader != null) imageReader.close(); } catch (Exception ignored) {}
         try { if (projection != null) projection.stop(); } catch (Exception ignored) {}

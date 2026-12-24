@@ -5,8 +5,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -22,6 +26,7 @@ public class BnetScreenPlugin extends Plugin {
 
     private static final int REQUEST_CAPTURE = 4711;
     private PluginCall pendingCall;
+    private boolean pendingWithAudio = false;
 
     @Override
     public void load() {
@@ -33,6 +38,14 @@ public class BnetScreenPlugin extends Plugin {
                 data.put("width", width);
                 data.put("height", height);
                 notifyListeners("frame", data);
+            }
+
+            @Override
+            public void onAudio(String pcmBase64, int sampleRate) {
+                JSObject data = new JSObject();
+                data.put("data", pcmBase64);
+                data.put("sampleRate", sampleRate);
+                notifyListeners("audio", data);
             }
 
             @Override
@@ -49,15 +62,19 @@ public class BnetScreenPlugin extends Plugin {
             call.reject("Sem atividade");
             return;
         }
+        boolean withAudio = Boolean.TRUE.equals(call.getBoolean("withAudio", false));
         if (ScreenCaptureService.isRunning()) {
+            ScreenCaptureService.setAudioEnabled(withAudio);
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("width", ScreenCaptureService.captureWidth);
             ret.put("height", ScreenCaptureService.captureHeight);
+            ret.put("audio", ScreenCaptureService.isAudioEnabled());
             call.resolve(ret);
             return;
         }
         pendingCall = call;
+        pendingWithAudio = withAudio;
         MediaProjectionManager manager =
                 (MediaProjectionManager) activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         Intent intent = manager.createScreenCaptureIntent();
@@ -76,6 +93,7 @@ public class BnetScreenPlugin extends Plugin {
         Intent service = new Intent(activity, ScreenCaptureService.class);
         service.putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.getResultCode());
         service.putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.getData());
+        service.putExtra(ScreenCaptureService.EXTRA_WITH_AUDIO, pendingWithAudio);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             activity.startForegroundService(service);
         } else {
@@ -87,6 +105,7 @@ public class BnetScreenPlugin extends Plugin {
             ret.put("ok", true);
             ret.put("width", ScreenCaptureService.captureWidth);
             ret.put("height", ScreenCaptureService.captureHeight);
+            ret.put("audio", ScreenCaptureService.isAudioEnabled());
             call.resolve(ret);
         }, 600);
     }
@@ -138,6 +157,63 @@ public class BnetScreenPlugin extends Plugin {
             }
             ret.put("ok", true);
             ret.put("speakerphone", audio.isSpeakerphoneOn());
+        } catch (Exception e) {
+            ret.put("ok", false);
+        }
+        call.resolve(ret);
+    }
+
+    // Som da tela durante o compartilhamento: liga/desliga a captura do
+    // audio interno (midia/jogo) sem parar a tela.
+    @PluginMethod
+    public void setScreenAudio(PluginCall call) {
+        boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        boolean applied = ScreenCaptureService.setAudioEnabled(on);
+        JSObject ret = new JSObject();
+        ret.put("ok", applied);
+        ret.put("audio", ScreenCaptureService.isAudioEnabled());
+        call.resolve(ret);
+    }
+
+    // Chamada em segundo plano: o site avisa ao entrar (active=true) e ao
+    // sair (active=false) do canal de voz/ligacao. Ligado = servico em
+    // primeiro plano tipo microphone + notificacao "em chamada", pra voz
+    // continuar com o app minimizado, igual WhatsApp/Discord.
+    @PluginMethod
+    public void setCallActive(PluginCall call) {
+        Activity activity = getActivity();
+        JSObject ret = new JSObject();
+        if (activity == null) {
+            ret.put("ok", false);
+            call.resolve(ret);
+            return;
+        }
+        boolean active = Boolean.TRUE.equals(call.getBoolean("active", false));
+        try {
+            if (active) {
+                // Android 13+: sem essa permissao a notificacao "em
+                // chamada" fica escondida (o servico roda mesmo assim).
+                if (Build.VERSION.SDK_INT >= 33
+                        && ContextCompat.checkSelfPermission(activity,
+                                Manifest.permission.POST_NOTIFICATIONS)
+                                != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(activity,
+                            new String[]{Manifest.permission.POST_NOTIFICATIONS}, 4714);
+                }
+                Intent service = new Intent(activity, CallService.class);
+                String label = call.getString("label", "");
+                if (label != null && !label.isEmpty()) {
+                    service.putExtra(CallService.EXTRA_LABEL, label);
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    activity.startForegroundService(service);
+                } else {
+                    activity.startService(service);
+                }
+            } else {
+                activity.stopService(new Intent(activity, CallService.class));
+            }
+            ret.put("ok", true);
         } catch (Exception e) {
             ret.put("ok", false);
         }
