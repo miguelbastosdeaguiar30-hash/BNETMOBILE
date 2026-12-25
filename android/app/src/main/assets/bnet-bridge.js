@@ -33,6 +33,32 @@
     return Plugin.setScreenAudio({ on: !!on });
   };
 
+
+  // Popup externo da chamada: overlay por cima dos outros apps.
+  var popupActionCb = null, popupListenerReady = false;
+  window.__bnetNativePopup = {
+    kind: "android",
+    show: function (state) {
+      if (typeof Plugin.showCallPopup !== "function") return Promise.resolve({ ok: false });
+      return Plugin.showCallPopup(state || {});
+    },
+    update: function (state) {
+      if (typeof Plugin.updateCallPopup === "function") Plugin.updateCallPopup(state || {});
+    },
+    hide: function () {
+      if (typeof Plugin.hideCallPopup === "function") Plugin.hideCallPopup();
+    },
+    onAction: function (cb) {
+      popupActionCb = cb;
+      if (!popupListenerReady && typeof Plugin.addListener === "function") {
+        popupListenerReady = true;
+        Plugin.addListener("popupAction", function (d) {
+          if (popupActionCb && d && d.action) popupActionCb(d.action);
+        });
+      }
+    }
+  };
+
   var canvas = null, ctx = null, img = null, stream = null;
   var frameSub = null, stopSub = null, audioSub = null;
   var audioCtx = null, audioDest = null, audioTrack = null, nextAudioAt = 0;

@@ -11,6 +11,22 @@ import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.provider.Settings;
+import android.util.Base64;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -229,5 +245,219 @@ public class BnetScreenPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
+    }
+
+    // ===== Popup externo da chamada (overlay por cima dos outros apps) =====
+    // Quadrado com a grade da chamada (quadro composto que o site manda
+    // 5x/s: ate 6 pessoas, video/avatar, contorno verde falando).
+    // Arrasta pra onde quiser, toca pra voltar pra BNET, x fecha sem
+    // sair da chamada. Precisa da permissao especial "exibir sobre
+    // outros apps" (SYSTEM_ALERT_WINDOW), liberada pelo usuario.
+    private WindowManager overlayWm;
+    private View overlayView;
+    private ImageView overlayFrame;
+    private Button overlayMuteBtn;
+    private TextView overlayTitle;
+    private WindowManager.LayoutParams overlayParams;
+
+    private int dp(Activity a, int v) {
+        return Math.round(v * a.getResources().getDisplayMetrics().density);
+    }
+
+    private void notifyPopupAction(String action) {
+        JSObject data = new JSObject();
+        data.put("action", action);
+        notifyListeners("popupAction", data);
+    }
+
+    @PluginMethod
+    public void showCallPopup(PluginCall call) {
+        final Activity activity = getActivity();
+        JSObject ret = new JSObject();
+        if (activity == null) { ret.put("ok", false); call.resolve(ret); return; }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && !Settings.canDrawOverlays(activity)) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + activity.getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+            } catch (Exception ignored) {}
+            ret.put("ok", false);
+            ret.put("needsPermission", true);
+            call.resolve(ret);
+            return;
+        }
+        final String frame = call.getString("frame", "");
+        final boolean muted = Boolean.TRUE.equals(call.getBoolean("muted", false));
+        final String title = call.getString("title", "BNET");
+        activity.runOnUiThread(() -> {
+            try {
+                if (overlayView == null) buildOverlay(activity);
+                applyOverlayState(frame, muted, title);
+                ret.put("ok", true);
+            } catch (Exception e) {
+                ret.put("ok", false);
+            }
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void updateCallPopup(PluginCall call) {
+        final Activity activity = getActivity();
+        JSObject ret = new JSObject();
+        if (activity == null || overlayView == null) { ret.put("ok", false); call.resolve(ret); return; }
+        final String frame = call.getString("frame", "");
+        final boolean muted = Boolean.TRUE.equals(call.getBoolean("muted", false));
+        final String title = call.getString("title", "");
+        activity.runOnUiThread(() -> {
+            try { applyOverlayState(frame, muted, title); ret.put("ok", true); }
+            catch (Exception e) { ret.put("ok", false); }
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void hideCallPopup(PluginCall call) {
+        final Activity activity = getActivity();
+        JSObject ret = new JSObject();
+        if (activity != null) {
+            activity.runOnUiThread(() -> removeOverlay());
+        }
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    private void applyOverlayState(String frame, boolean muted, String title) {
+        if (overlayTitle != null && title != null && !title.isEmpty()) overlayTitle.setText(title);
+        if (overlayMuteBtn != null) overlayMuteBtn.setText(muted ? "🔇" : "🎤");
+        if (overlayFrame != null && frame != null && frame.contains(",")) {
+            try {
+                byte[] bytes = Base64.decode(frame.substring(frame.indexOf(',') + 1), Base64.DEFAULT);
+                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bmp != null) overlayFrame.setImageBitmap(bmp);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void removeOverlay() {
+        try {
+            if (overlayWm != null && overlayView != null) overlayWm.removeView(overlayView);
+        } catch (Exception ignored) {}
+        overlayView = null; overlayFrame = null; overlayMuteBtn = null; overlayTitle = null;
+    }
+
+    private void buildOverlay(final Activity activity) {
+        overlayWm = (WindowManager) activity.getSystemService(Context.WINDOW_SERVICE);
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(activity, 9), dp(activity, 9), dp(activity, 9), dp(activity, 9));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#1e1f22"));
+        bg.setCornerRadius(dp(activity, 16));
+        bg.setStroke(dp(activity, 1), Color.parseColor("#3a3d44"));
+        root.setBackground(bg);
+
+        overlayTitle = new TextView(activity);
+        overlayTitle.setText("BNET");
+        overlayTitle.setTextColor(Color.WHITE);
+        overlayTitle.setTextSize(13);
+        overlayTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        overlayTitle.setSingleLine(true);
+        overlayTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        root.addView(overlayTitle);
+
+        overlayFrame = new ImageView(activity);
+        overlayFrame.setScaleType(ImageView.ScaleType.FIT_XY);
+        overlayFrame.setBackgroundColor(Color.parseColor("#111214"));
+        LinearLayout.LayoutParams frameLp = new LinearLayout.LayoutParams(dp(activity, 208), dp(activity, 208));
+        frameLp.topMargin = dp(activity, 7);
+        root.addView(overlayFrame, frameLp);
+
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(activity, 8);
+        overlayMuteBtn = overlayButton(activity, "🎤", "#383a40");
+        Button hangBtn = overlayButton(activity, "📞", "#e03131");
+        Button closeBtn = overlayButton(activity, "×", "#383a40");
+        overlayMuteBtn.setOnClickListener(v -> notifyPopupAction("mute"));
+        hangBtn.setOnClickListener(v -> notifyPopupAction("hang"));
+        closeBtn.setOnClickListener(v -> { removeOverlay(); notifyPopupAction("close"); });
+        row.addView(overlayMuteBtn); row.addView(hangBtn); row.addView(closeBtn);
+        root.addView(row, rowLp);
+
+        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+        overlayParams = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+        overlayParams.gravity = Gravity.TOP | Gravity.START;
+        overlayParams.x = dp(activity, 16);
+        overlayParams.y = dp(activity, 90);
+
+        // Arrasta pelo quadrado; toque sem arrastar volta pra BNET.
+        overlayFrame.setOnTouchListener(new View.OnTouchListener() {
+            private int startX, startY; private float touchX, touchY; private boolean moved;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getAction()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startX = overlayParams.x; startY = overlayParams.y;
+                        touchX = e.getRawX(); touchY = e.getRawY(); moved = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        int dx = Math.round(e.getRawX() - touchX);
+                        int dy = Math.round(e.getRawY() - touchY);
+                        if (Math.abs(dx) > dp(activity, 8) || Math.abs(dy) > dp(activity, 8)) moved = true;
+                        if (moved && overlayWm != null && overlayView != null) {
+                            overlayParams.x = startX + dx;
+                            overlayParams.y = startY + dy;
+                            try { overlayWm.updateViewLayout(overlayView, overlayParams); }
+                            catch (Exception ignored) {}
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (!moved) {
+                            try {
+                                Intent open = new Intent(activity, MainActivity.class);
+                                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                                activity.startActivity(open);
+                            } catch (Exception ignored) {}
+                            notifyPopupAction("open");
+                        }
+                        return true;
+                }
+                return false;
+            }
+        });
+
+        overlayView = root;
+        overlayWm.addView(root, overlayParams);
+    }
+
+    private Button overlayButton(Activity activity, String text, String color) {
+        Button b = new Button(activity);
+        b.setText(text);
+        b.setTextSize(16);
+        b.setTextColor(Color.WHITE);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(Color.parseColor(color));
+        b.setBackground(d);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(activity, 42), dp(activity, 42));
+        lp.leftMargin = dp(activity, 3); lp.rightMargin = dp(activity, 3);
+        b.setLayoutParams(lp);
+        b.setPadding(0, 0, 0, 0);
+        b.setMinWidth(0); b.setMinHeight(0);
+        return b;
     }
 }
