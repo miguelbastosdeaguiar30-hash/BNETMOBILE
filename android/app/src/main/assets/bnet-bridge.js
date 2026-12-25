@@ -32,6 +32,20 @@
     if (typeof Plugin.setScreenAudio !== "function") return Promise.resolve({ ok: false });
     return Plugin.setScreenAudio({ on: !!on });
   };
+  // Qualidade da tela (onda 4): o site manda {maxWidth, fps}; aqui vira
+  // fps com teto da ponte JPEG (~20) + qualidade JPEG. Resolucao nova so
+  // na proxima captura; fps/JPEG mudam ao vivo.
+  function qualityFrom(fpsWanted, maxWidthWanted) {
+    var fps = Math.max(5, Math.min(20, fpsWanted || 12));
+    var maxWidth = Math.max(480, Math.min(1080, maxWidthWanted || 720));
+    var jpegQuality = fps >= 20 ? 50 : (maxWidth > 720 ? 60 : 55);
+    return { maxWidth: maxWidth, fps: fps, jpegQuality: jpegQuality };
+  }
+  window.__bnetSetScreenQuality = function (q) {
+    if (typeof Plugin.setScreenQuality !== "function") return Promise.resolve({ ok: false });
+    var qq = qualityFrom(q && q.fps, q && q.maxWidth);
+    return Plugin.setScreenQuality({ fps: qq.fps, jpegQuality: qq.jpegQuality });
+  };
 
 
   // Popup externo da chamada: overlay por cima dos outros apps.
@@ -103,8 +117,13 @@
 
   async function bnetGetDisplayMedia(constraints) {
     var withAudio = !!(constraints && constraints.audio);
+    // Qualidade pedida pelo site nas constraints (720/1080/60/original).
+    var v = (constraints && constraints.video) || {};
+    var wIdeal = v.width && (v.width.ideal || v.width.max);
+    var fpsIdeal = v.frameRate && (v.frameRate.ideal || v.frameRate.max);
+    var q = qualityFrom(fpsIdeal, wIdeal ? Math.min(wIdeal, 1080) : 1080);
     // Pede permissao de captura ao Android (janela do sistema).
-    var res = await Plugin.start({ withAudio: withAudio });
+    var res = await Plugin.start({ withAudio: withAudio, maxWidth: q.maxWidth, fps: q.fps, jpegQuality: q.jpegQuality });
     if (!res || !res.ok) {
       var err = new Error("Compartilhamento cancelado");
       err.name = "NotAllowedError";
@@ -133,7 +152,7 @@
       img.onerror = function () { drawing = false; };
       img.src = "data:image/jpeg;base64," + f.data;
     });
-    stream = canvas.captureStream(12);
+    stream = canvas.captureStream(q.fps);
     // Trilha de audio sempre presente (silencio quando desligado): assim
     // ligar/desligar o som no meio nao precisa renegociar a chamada.
     try {

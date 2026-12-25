@@ -43,6 +43,9 @@ public class BnetScreenPlugin extends Plugin {
     private static final int REQUEST_CAPTURE = 4711;
     private PluginCall pendingCall;
     private boolean pendingWithAudio = false;
+    private int pendingMaxWidth = 720;
+    private int pendingFps = 12;
+    private int pendingJpeg = 55;
 
     @Override
     public void load() {
@@ -79,8 +82,12 @@ public class BnetScreenPlugin extends Plugin {
             return;
         }
         boolean withAudio = Boolean.TRUE.equals(call.getBoolean("withAudio", false));
+        int maxWidth = call.getInt("maxWidth", 720);
+        int fps = call.getInt("fps", 12);
+        int jpeg = call.getInt("jpegQuality", 55);
         if (ScreenCaptureService.isRunning()) {
             ScreenCaptureService.setAudioEnabled(withAudio);
+            ScreenCaptureService.setQuality(fps, jpeg);
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("width", ScreenCaptureService.captureWidth);
@@ -91,6 +98,9 @@ public class BnetScreenPlugin extends Plugin {
         }
         pendingCall = call;
         pendingWithAudio = withAudio;
+        pendingMaxWidth = maxWidth;
+        pendingFps = fps;
+        pendingJpeg = jpeg;
         MediaProjectionManager manager =
                 (MediaProjectionManager) activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         Intent intent = manager.createScreenCaptureIntent();
@@ -110,6 +120,9 @@ public class BnetScreenPlugin extends Plugin {
         service.putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.getResultCode());
         service.putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.getData());
         service.putExtra(ScreenCaptureService.EXTRA_WITH_AUDIO, pendingWithAudio);
+        service.putExtra(ScreenCaptureService.EXTRA_MAX_WIDTH, pendingMaxWidth);
+        service.putExtra(ScreenCaptureService.EXTRA_FPS, pendingFps);
+        service.putExtra(ScreenCaptureService.EXTRA_JPEG, pendingJpeg);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             activity.startForegroundService(service);
         } else {
@@ -233,6 +246,16 @@ public class BnetScreenPlugin extends Plugin {
         } catch (Exception e) {
             ret.put("ok", false);
         }
+        call.resolve(ret);
+    }
+
+    // Qualidade da tela ao vivo (fps/JPEG; resolucao na proxima captura).
+    @PluginMethod
+    public void setScreenQuality(PluginCall call) {
+        int fps = call.getInt("fps", 12);
+        int jpeg = call.getInt("jpegQuality", 55);
+        JSObject ret = new JSObject();
+        ret.put("ok", ScreenCaptureService.setQuality(fps, jpeg));
         call.resolve(ret);
     }
 

@@ -38,6 +38,12 @@ public class ScreenCaptureService extends Service {
     public static final String EXTRA_RESULT_CODE = "resultCode";
     public static final String EXTRA_RESULT_DATA = "resultData";
     public static final String EXTRA_WITH_AUDIO = "withAudio";
+    // Qualidade pedida pelo site (onda 4): largura maxima, fps e JPEG.
+    // Tetos duros aqui: a ponte e JPEG base64, 1080p60 de verdade
+    // travaria o celular -- fps real fica em ~15-20 no maximo.
+    public static final String EXTRA_MAX_WIDTH = "maxWidth";
+    public static final String EXTRA_FPS = "fps";
+    public static final String EXTRA_JPEG = "jpegQuality";
     // Audio interno capturado: PCM 16 bits mono nesta taxa, mandado em
     // pedacos base64 pro JS (que monta a trilha de audio da tela).
     public static final int AUDIO_SAMPLE_RATE = 32000;
@@ -55,6 +61,18 @@ public class ScreenCaptureService extends Service {
 
     public static boolean isRunning() {
         return running;
+    }
+
+    private volatile int frameIntervalMs = 80; // ~12 fps (padrao antigo)
+    private volatile int jpegQuality = 55;
+
+    // Qualidade ao vivo (fps/JPEG); resolucao so na proxima captura.
+    public static boolean setQuality(int fps, int jpeg) {
+        ScreenCaptureService svc = instance;
+        if (svc == null) return false;
+        svc.frameIntervalMs = 1000 / Math.max(5, Math.min(20, fps));
+        svc.jpegQuality = Math.max(40, Math.min(70, jpeg));
+        return true;
     }
 
     private MediaProjection projection;
@@ -117,10 +135,15 @@ public class ScreenCaptureService extends Service {
         int density = metrics.densityDpi;
         int width = metrics.widthPixels;
         int height = metrics.heightPixels;
-        // Reduz pra no maximo 720px de largura (mantem a proporcao).
-        if (width > 720) {
-            height = Math.round(height * 720f / width);
-            width = 720;
+        // Reduz pra largura pedida (720 padrao, teto 1080; mantem proporcao).
+        int maxWidth = intent.getIntExtra(EXTRA_MAX_WIDTH, 720);
+        maxWidth = Math.max(480, Math.min(1080, maxWidth));
+        int fps = intent.getIntExtra(EXTRA_FPS, 12);
+        frameIntervalMs = 1000 / Math.max(5, Math.min(20, fps));
+        jpegQuality = Math.max(40, Math.min(70, intent.getIntExtra(EXTRA_JPEG, 55)));
+        if (width > maxWidth) {
+            height = Math.round(height * (float) maxWidth / width);
+            width = maxWidth;
         }
         captureWidth = width;
         captureHeight = height;
@@ -145,7 +168,7 @@ public class ScreenCaptureService extends Service {
             Image image = reader.acquireLatestImage();
             if (image == null) return;
             try {
-                if (now - lastFrameAt < 80) return; // ~12 fps
+                if (now - lastFrameAt < frameIntervalMs) return;
                 lastFrameAt = now;
                 sendFrame(image);
             } finally {
@@ -249,7 +272,7 @@ public class ScreenCaptureService extends Service {
             bitmap.copyPixelsFromBuffer(buffer);
             Bitmap cropped = Bitmap.createBitmap(bitmap, 0, 0, captureWidth, captureHeight);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            cropped.compress(Bitmap.CompressFormat.JPEG, 55, out);
+            cropped.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out);
             String base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
             if (listener != null) {
                 listener.onFrame(base64, captureWidth, captureHeight);
