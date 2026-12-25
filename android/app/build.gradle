@@ -1,5 +1,16 @@
 apply plugin: 'com.android.application'
 
+// Assinatura fixa (chave DEBUG, nao e chave de loja): sem isto cada
+// compilacao no GitHub Actions gera uma chave nova, o Android recusa
+// instalar por cima e o login com Google nao funciona (o SHA-1 muda).
+// A chave vai em base64 (bnet-debug.p12.b64) porque o envio pro GitHub
+// so aceita texto; aqui ela e decodificada antes de assinar.
+def bnetDebugKeystore = file('bnet-debug.p12')
+def bnetDebugKeystoreB64 = file('bnet-debug.p12.b64')
+if (bnetDebugKeystoreB64.exists()) {
+    bnetDebugKeystore.bytes = bnetDebugKeystoreB64.text.replaceAll('\\s', '').decodeBase64()
+}
+
 android {
     namespace "com.miguelbastos.bnet"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +18,8 @@ android {
         applicationId "com.miguelbastos.bnet"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 5
-        versionName "1.4"
+        versionCode 6
+        versionName "1.5"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +27,21 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        debug {
+            storeFile bnetDebugKeystore
+            storeType 'PKCS12'
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
         release {
+            signingConfig signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -40,6 +64,9 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
+    // Login com Google nativo (seletor de conta do Android): o fluxo web
+    // (signInWithPopup/Redirect) quebra dentro do WebView.
+    implementation 'com.google.android.gms:play-services-auth:21.2.0'
 }
 
 apply from: 'capacitor.build.gradle'

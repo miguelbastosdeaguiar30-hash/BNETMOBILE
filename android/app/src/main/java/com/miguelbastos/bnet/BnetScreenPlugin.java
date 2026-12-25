@@ -27,6 +27,12 @@ import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.google.android.gms.auth.api.signin.GoogleSignIn;
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
+import com.google.android.gms.auth.api.signin.GoogleSignInClient;
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.tasks.Task;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -482,5 +488,74 @@ public class BnetScreenPlugin extends Plugin {
         b.setPadding(0, 0, 0, 0);
         b.setMinWidth(0); b.setMinHeight(0);
         return b;
+    }
+
+    // Login com Google NATIVO: abre o seletor de conta do Android e
+    // devolve o idToken pro site entrar no Firebase com
+    // signInWithCredential. O fluxo web (popup/redirect) quebra dentro
+    // do WebView ("missing initial state" / storage particionado).
+    // Exige o SHA-1 da assinatura cadastrado no Firebase (app Android).
+    @PluginMethod
+    public void googleSignIn(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("code", -1);
+            call.resolve(ret);
+            return;
+        }
+        String webClientId = "";
+        try {
+            int resId = activity.getResources().getIdentifier(
+                    "default_web_client_id", "string", activity.getPackageName());
+            if (resId != 0) webClientId = activity.getString(resId);
+        } catch (Exception ignored) {}
+        GoogleSignInOptions.Builder builder =
+                new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                        .requestEmail();
+        if (webClientId != null && !webClientId.isEmpty()) {
+            builder.requestIdToken(webClientId);
+        }
+        GoogleSignInClient client = GoogleSignIn.getClient(activity, builder.build());
+        // Sai da conta anterior pra sempre mostrar o seletor de conta.
+        client.signOut().addOnCompleteListener(task -> {
+            try {
+                startActivityForResult(call, client.getSignInIntent(), "googleSignInResult");
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("code", -2);
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @com.getcapacitor.annotation.ActivityCallback
+    private void googleSignInResult(PluginCall call, androidx.activity.result.ActivityResult result) {
+        JSObject ret = new JSObject();
+        try {
+            Task<GoogleSignInAccount> task =
+                    GoogleSignIn.getSignedInAccountFromIntent(result.getData());
+            GoogleSignInAccount account = task.getResult(ApiException.class);
+            String idToken = account != null ? account.getIdToken() : null;
+            if (idToken == null || idToken.isEmpty()) {
+                ret.put("ok", false);
+                ret.put("code", -3);
+            } else {
+                ret.put("ok", true);
+                ret.put("idToken", idToken);
+                ret.put("email", account.getEmail() != null ? account.getEmail() : "");
+                ret.put("displayName", account.getDisplayName() != null ? account.getDisplayName() : "");
+            }
+        } catch (ApiException e) {
+            // 12501 = pessoa cancelou; 10 = SHA-1 nao cadastrado no Firebase.
+            ret.put("ok", false);
+            ret.put("code", e.getStatusCode());
+        } catch (Exception e) {
+            ret.put("ok", false);
+            ret.put("code", -4);
+        }
+        call.resolve(ret);
     }
 }

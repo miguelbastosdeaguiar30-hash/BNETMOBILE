@@ -16,6 +16,13 @@
   if (!Cap || !Cap.Plugins || !Cap.Plugins.BnetScreen) return;
   var Plugin = Cap.Plugins.BnetScreen;
   window.__bnetIsAndroidApp = true;
+  // Login com Google nativo (seletor de conta do Android). App antigo
+  // sem o metodo devolve ok:false e o site avisa pra atualizar/usar
+  // e-mail e senha, sem cair no fluxo web que quebra no WebView.
+  window.__bnetGoogleSignIn = function () {
+    if (typeof Plugin.googleSignIn !== "function") return Promise.resolve({ ok: false, code: -100 });
+    return Plugin.googleSignIn();
+  };
   // Viva-voz nativo: a pagina chama Plugin.setSpeakerphone({on}) direto;
   // isto aqui e so um atalho/registro de que a ponte suporta.
   window.__bnetSetSpeakerphone = function (on, restore) {
