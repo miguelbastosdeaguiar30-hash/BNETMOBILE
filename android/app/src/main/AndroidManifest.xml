@@ -37,6 +37,12 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Push com app fechado (FCM): canal padrao das notificacoes.
+             O canal "bnet" e criado pelo app ao registrar o token. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="bnet" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

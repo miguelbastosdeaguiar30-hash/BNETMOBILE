@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "1086727287447",
+    "project_id": "bnet-bfcff",
+    "storage_bucket": "bnet-bfcff.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1086727287447:android:135138b51f15743afdefd2",
+        "android_client_info": {
+          "package_name": "com.miguelbastos.bnet"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1086727287447-strg80arq1k731q8k5kh1g9pfmii91mt.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA1OFJ6zwZhQ_iBAqERjuD64c1azo0MnKc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1086727287447-strg80arq1k731q8k5kh1g9pfmii91mt.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
